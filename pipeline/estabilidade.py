@@ -42,6 +42,7 @@ Historico de alteracoes:
 
 import collections
 import json
+import math
 import os
 import sys
 
@@ -63,7 +64,13 @@ NUM_BLOCOS = 3
 TAMANHO_MINIMO = 10
 URL_ORIENTACOES = ("https://dadosabertos.camara.leg.br/arquivos/votacoesOrientacoes/csv/"
                    "votacoesOrientacoes-{ano}.csv")
+MINIMO_VOTOS_PROPORCIONAL = os.environ.get("MINIMO_VOTOS_PROPORCIONAL") == "1"
 
+def minimo_do_ano(n_votacoes):
+    """30 votacoes ou 21% das votacoes do ano, o que for maior."""
+    if not MINIMO_VOTOS_PROPORCIONAL:
+        return 30
+    return max(30, math.ceil(0.21 * n_votacoes))
 
 # GRAFO E BLOCOS DE UM ANO
 def grafo_do_ano(votos, deputados):
@@ -72,7 +79,12 @@ def grafo_do_ano(votos, deputados):
     Devolve (ids na ordem dos vertices, GrafoPonderadoND, quantos deputados
     ficaram fora por nao terem par valido).
     """
-    C = concordancia(matriz_de_votos(votos))
+
+    matriz = matriz_de_votos(votos)
+    minimo = minimo_do_ano(matriz.shape[1])
+    print(f"  {matriz.shape[1]} votacoes -> minimo de {minimo} em comum")
+
+    C = concordancia(matriz, minimo_em_comum=minimo)
     ids, Cm, fora = descartar_sem_par(C.index.to_numpy(), C.to_numpy(dtype=float))
     rotulos = montar_rotulos(ids, deputados)
     ids, rotulos, arestas = montar_grafo(ids, Cm, rotulos)
