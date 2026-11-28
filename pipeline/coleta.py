@@ -28,10 +28,15 @@ Historico de alteracoes:
     19/10/2026 - Isabela - Download retomavel, com verificacao de tamanho e
                            gravacao em arquivo .part, para suportar a queda de
                            conexao do servidor da Camara.
+    28/11/2026 - Isabela - Arquivos do ano corrente baixados em outro dia sao
+                           baixados de novo: a Camara republica o ano corrente
+                           todo dia, e o tamanho igual nao garante conteudo igual.
 """
 
 import os
+import re
 import time
+from datetime import date
 
 import requests
 
@@ -89,6 +94,31 @@ def continuar_download(url, parcial, inicio):
                 arquivo.write(pedaco)
 
 
+def ano_do_arquivo(caminho):
+    """Ano no fim do nome do arquivo (votacoesVotos-2026.csv -> 2026), ou None."""
+    achado = re.search(r'-(\d{4})\.csv$', caminho.name)
+    return int(achado.group(1)) if achado else None
+
+
+def baixado_hoje(caminho):
+    """Se o arquivo foi gravado no disco na data de hoje."""
+    return date.fromtimestamp(caminho.stat().st_mtime) == date.today()
+
+
+def desatualizado(caminho):
+    """Arquivo do ano corrente baixado em outro dia.
+
+    A Camara republica todo dia os arquivos do ano corrente, com as votacoes
+    novas. Um arquivo desses baixado ontem pode estar completo e ainda assim
+    velho, e o tamanho informado pelo servidor nao basta para perceber: ele
+    so muda se o conteudo mudar de tamanho. Anos fechados nao mudam mais e
+    nunca contam como desatualizados.
+    """
+    return (caminho.exists()
+            and ano_do_arquivo(caminho) == date.today().year
+            and not baixado_hoje(caminho))
+
+
 def baixar(url, caminho):
     """Baixa o arquivo com retomada e so o considera pronto no tamanho exato.
 
@@ -99,7 +129,15 @@ def baixar(url, caminho):
     esperado = tamanho_no_servidor(url)
     parcial = caminho.with_suffix(caminho.suffix + '.part')
 
-    if caminho.exists():
+    if desatualizado(caminho):
+        print(f'{caminho.name} é do ano corrente e foi baixado em outro dia. Baixando de novo.')
+        # O arquivo antigo fica onde esta ate o novo terminar, para que uma
+        # falha de rede nao deixe o pipeline sem dados. Um .part de hoje e uma
+        # tentativa anterior deste mesmo download e pode ser retomado; um .part
+        # de outro dia e zerado, para nao emendar conteudo velho no novo.
+        if not (parcial.exists() and baixado_hoje(parcial)):
+            open(parcial, 'wb').close()
+    elif caminho.exists():
         obtido = tamanho_em_disco(caminho)
         if esperado is None or obtido == esperado:
             print(f'{caminho.name} já existe. Pulando download.')

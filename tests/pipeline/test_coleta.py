@@ -22,9 +22,14 @@ Sintese:
 
 Historico de alteracoes:
     04/11/2026 - Isabela - Criacao, junto da configuracao do ano por ambiente.
+    28/11/2026 - Isabela - Testes do novo download diario dos arquivos do ano
+                           corrente.
 """
 
 import importlib
+import os
+import time
+from datetime import date
 
 import pytest
 
@@ -115,3 +120,81 @@ def test_falha_de_rede_comum_tambem_vira_tentativa(monkeypatch, tmp_path):
 
     with pytest.raises(RuntimeError, match="download parado"):
         coleta.baixar("https://exemplo.test/arquivo.csv", tmp_path / "arquivo.csv")
+
+
+# DOWNLOAD DIARIO DO ANO CORRENTE
+
+ONTEM = time.time() - 2 * 24 * 3600
+ANO = date.today().year
+
+
+def _arquivo(tmp_path, nome, conteudo=b"velho", mtime=None):
+    caminho = tmp_path / nome
+    caminho.write_bytes(conteudo)
+    if mtime is not None:
+        os.utime(caminho, (mtime, mtime))
+    return caminho
+
+
+def test_ano_do_arquivo(tmp_path):
+    assert coleta.ano_do_arquivo(tmp_path / "votacoesVotos-2015.csv") == 2015
+    assert coleta.ano_do_arquivo(tmp_path / "deputados.csv") is None
+
+
+def test_ano_corrente_de_outro_dia_esta_desatualizado(tmp_path):
+    caminho = _arquivo(tmp_path, f"votacoes-{ANO}.csv", mtime=ONTEM)
+    assert coleta.desatualizado(caminho)
+
+
+def test_ano_corrente_baixado_hoje_nao_esta_desatualizado(tmp_path):
+    caminho = _arquivo(tmp_path, f"votacoes-{ANO}.csv")
+    assert not coleta.desatualizado(caminho)
+
+
+def test_ano_fechado_nunca_esta_desatualizado(tmp_path):
+    caminho = _arquivo(tmp_path, f"votacoes-{ANO - 1}.csv", mtime=ONTEM)
+    assert not coleta.desatualizado(caminho)
+
+
+def test_ano_corrente_de_outro_dia_e_baixado_de_novo(monkeypatch, tmp_path):
+    """Mesmo com o tamanho igual ao do servidor, o conteudo novo substitui o velho."""
+    caminho = _arquivo(tmp_path, f"votacoesVotos-{ANO}.csv", b"velho", mtime=ONTEM)
+
+    def novo(url, parcial, inicio):
+        with open(parcial, "ab" if inicio else "wb") as f:
+            f.write(b"novo!"[inicio:])
+
+    monkeypatch.setattr(coleta, "tamanho_no_servidor", lambda url: 5)
+    monkeypatch.setattr(coleta, "continuar_download", novo)
+
+    coleta.baixar("https://exemplo.test/x.csv", caminho)
+    assert caminho.read_bytes() == b"novo!"
+    assert coleta.baixado_hoje(caminho)
+
+
+def test_falha_no_novo_download_mantem_o_arquivo_antigo(monkeypatch, tmp_path):
+    caminho = _arquivo(tmp_path, f"votacoesVotos-{ANO}.csv", b"velho", mtime=ONTEM)
+
+    monkeypatch.setattr(coleta, "ESPERA", 0)
+    monkeypatch.setattr(coleta, "tamanho_no_servidor", lambda url: 5)
+    monkeypatch.setattr(
+        coleta, "continuar_download",
+        lambda url, parcial, inicio: (_ for _ in ()).throw(TimeoutError("caiu")),
+    )
+
+    with pytest.raises(RuntimeError):
+        coleta.baixar("https://exemplo.test/x.csv", caminho)
+    assert caminho.read_bytes() == b"velho"
+
+
+def test_ano_fechado_completo_nao_e_baixado_de_novo(monkeypatch, tmp_path):
+    caminho = _arquivo(tmp_path, f"votacoesVotos-{ANO - 1}.csv", b"velho", mtime=ONTEM)
+
+    def nao_deveria_baixar(url, parcial, inicio):
+        raise AssertionError("ano fechado e completo nao deve ser baixado")
+
+    monkeypatch.setattr(coleta, "tamanho_no_servidor", lambda url: 5)
+    monkeypatch.setattr(coleta, "continuar_download", nao_deveria_baixar)
+
+    coleta.baixar("https://exemplo.test/x.csv", caminho)
+    assert caminho.read_bytes() == b"velho"
