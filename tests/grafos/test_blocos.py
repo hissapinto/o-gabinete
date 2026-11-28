@@ -18,6 +18,7 @@ Historico de alteracoes:
     20/11/2026 - Kaique - Teste da componente menor que o tamanho minimo, que
                           passou a contar como bloco.
     28/11/2026 - Isabela - Testes de detectar_blocos_por_ganho.
+    28/11/2026 - Isabela - Testes do criterio de Zahn.
 """
 
 import pytest
@@ -269,3 +270,50 @@ def test_por_ganho_respeita_tamanho_minimo(dois_grupos):
     resultado = blocos.detectar_blocos_por_ganho(dois_grupos, 4)
 
     assert resultado["cortes"] == [], "cortar a ponte deixaria lados de 3"
+
+
+# --- criterio de Zahn --------------------------------------------------------
+
+def test_aresta_inconsistente_bem_mais_fraca_que_as_vizinhas():
+    # distancias das vizinhas: 2, 3, 2 (media 2,3); a aresta: 40
+    assert blocos.aresta_inconsistente(60, [98, 97, 98])
+
+
+def test_aresta_parecida_com_as_vizinhas_e_consistente():
+    assert not blocos.aresta_inconsistente(96, [98, 97, 95])
+
+
+def test_aresta_sem_vizinhas_nao_e_julgada():
+    assert not blocos.aresta_inconsistente(10, [])
+
+
+def test_zahn_corta_a_ponte_inconsistente():
+    """Dois caminhos de alta concordancia ligados por uma ponte de 60."""
+    g = montar(8, [(0, 1, 98), (1, 2, 97), (2, 3, 98),
+                   (4, 5, 97), (5, 6, 98), (6, 7, 97),
+                   (3, 4, 60)])
+
+    resultado = blocos.detectar_blocos_zahn(g, tamanho_minimo=2)
+
+    assert resultado["cortes"] == [(3, 4, 60)]
+    assert resultado["cortes_zahn"] == 1
+    assert resultado["blocos"] == [[0, 1, 2, 3], [4, 5, 6, 7]]
+
+
+def test_zahn_sem_inconsistencia_nao_corta():
+    g = montar(4, [(0, 1, 98), (1, 2, 97), (2, 3, 96)])
+
+    resultado = blocos.detectar_blocos_zahn(g, tamanho_minimo=1)
+
+    assert resultado["cortes"] == []
+    assert resultado["inconsistentes"] == 0
+
+
+def test_zahn_completa_ate_o_minimo_de_blocos():
+    g = montar(4, [(0, 1, 98), (1, 2, 97), (2, 3, 96)])
+
+    resultado = blocos.detectar_blocos_zahn(g, tamanho_minimo=2, minimo_blocos=2)
+
+    assert resultado["cortes_zahn"] == 0
+    assert resultado["cortes"] == [(1, 2, 97)], "o corte mais fraco que deixa 2 de cada lado"
+    assert resultado["significativos"] == 2

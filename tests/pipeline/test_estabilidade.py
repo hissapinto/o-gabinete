@@ -17,6 +17,7 @@ Historico de alteracoes:
     27/11/2026 - Kaique - Criacao.
     28/11/2026 - Isabela - Testes da regra nova do nome "Governo" (o maior
                            bloco governista, e nao o de maior alinhamento).
+    28/11/2026 - Isabela - Testes do "Governo" como o bloco do PT.
 """
 
 import pandas as pd
@@ -83,6 +84,26 @@ def test_nomear_blocos_sem_bloco_governista_usa_o_mais_alinhado():
     gov = {1: 40, 2: 40, 3: 20, 4: 20}
     opo = {1: 60, 2: 60, 3: 90, 4: 90}
     assert est.nomear_blocos(grupos, 2, gov, opo) == ["Governo", "Oposição"]
+
+
+def test_nomear_blocos_governo_e_o_bloco_do_pt():
+    """
+    Caso de 2025 com 6 blocos: o maior bloco governista e do centrao (73% com
+    o Governo) e o do PT (96%) e menor. Com os partidos, o do PT e o Governo.
+    """
+    grupos = [[1, 2, 3, 4], [5, 6, 7], [8, 9]]
+    gov = {1: 73, 2: 72, 3: 74, 4: 73, 5: 32, 6: 30, 7: 33, 8: 96, 9: 97}
+    opo = {1: 46, 2: 47, 3: 45, 4: 46, 5: 90, 6: 92, 7: 93, 8: 20, 9: 18}
+    partido = {1: "PP", 2: "UNIÃO", 3: "MDB", 4: "PSD", 5: "PL", 6: "PL", 7: "PL", 8: "PT", 9: "PT"}
+    assert est.nomear_blocos(grupos, 3, gov, opo, partido) == ["Terceiro", "Oposição", "Governo"]
+
+
+def test_nomear_blocos_sem_pt_volta_a_regra_do_alinhamento():
+    grupos = [[1, 2], [3, 4]]
+    gov = {1: 90, 2: 90, 3: 20, 4: 20}
+    opo = {1: 20, 2: 20, 3: 90, 4: 90}
+    partido = {1: "PSD", 2: "MDB", 3: "PL", 4: "PL"}
+    assert est.nomear_blocos(grupos, 2, gov, opo, partido) == ["Governo", "Oposição"]
 
 
 # COMPARACAO ENTRE ANOS

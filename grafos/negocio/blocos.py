@@ -38,6 +38,9 @@ Historico de alteracoes:
     28/11/2026 - Isabela - detectar_blocos_por_ganho: o numero de blocos sai
                            dos dados, cortando enquanto a modularidade sobe,
                            em vez de ser escolhido por quem chama.
+    28/11/2026 - Isabela - detectar_blocos_zahn: criterio de Zahn (1971) das
+                           arestas inconsistentes, com parametros fixos, para
+                           que o numero de blocos nao dependa do ano.
 """
 
 import re
@@ -256,6 +259,112 @@ def detectar_blocos_por_ganho(grafo, tamanho_minimo=10, ganho_minimo=0.0):
     significativos = sum(1 for b in blocos if len(b) >= 2)
     return {"floresta": floresta, "cortes": cortes, "blocos": blocos,
             "significativos": significativos, "modularidades": historico}
+
+
+def _pesos_vizinhos(adj_peso, origem, evitar, profundidade):
+    """
+    Pesos das arestas da floresta a ate 'profundidade' passos de 'origem',
+    sem atravessar a aresta origem-evitar (o lado de 'origem' do corte).
+    """
+    pesos = []
+    visitados = {origem, evitar}
+    fronteira = [origem]
+    for _ in range(profundidade):
+        proxima = []
+        for x in fronteira:
+            for y, p in adj_peso[x].items():
+                if y in visitados:
+                    continue
+                pesos.append(p)
+                visitados.add(y)
+                proxima.append(y)
+        fronteira = proxima
+    return pesos
+
+
+def aresta_inconsistente(peso, vizinhos, desvios=2.0, razao=2.0):
+    """
+    Criterio de Zahn (1971) aplicado a um lado da aresta, em distancia
+    (100 - concordancia), que e o que Zahn usava: a aresta e inconsistente
+    se a sua distancia passa da media das vizinhas em mais de 'desvios'
+    desvios padrao E e pelo menos 'razao' vezes essa media. Sem vizinhas,
+    o lado nao tem como julgar e conta como consistente.
+    """
+    if not vizinhos:
+        return False
+    d = 100 - peso
+    dist = [100 - p for p in vizinhos]
+    media = sum(dist) / len(dist)
+    desvio = (sum((x - media) ** 2 for x in dist) / len(dist)) ** 0.5
+    return d > media + desvios * desvio and d >= razao * media and d > 0
+
+
+def detectar_blocos_zahn(grafo, tamanho_minimo=10, profundidade=2, desvios=2.0,
+                         razao=2.0, minimo_blocos=1):
+    """
+    Divide os deputados cortando as arestas INCONSISTENTES da floresta
+    geradora maxima (ZAHN, 1971): a ligacao e bem mais fraca que as ligacoes
+    vizinhas dos dois lados (ate 'profundidade' passos). O numero de blocos
+    nao e escolhido: sai de quantas arestas sao inconsistentes.
+
+    Os parametros sao fixos e valem para qualquer ano (profundidade 2, 2
+    desvios padrao e razao 2 sao os valores usados por Zahn). Os cortes
+    seguem respeitando 'tamanho_minimo' nos dois lados, da aresta mais fraca
+    para a mais forte. Se ao final houver menos de 'minimo_blocos' blocos,
+    completa com os cortes validos mais fracos, como detectar_blocos.
+
+    Devolve o mesmo dicionario de detectar_blocos, mais:
+        'inconsistentes' : quantas arestas da floresta eram inconsistentes;
+        'cortes_zahn'    : quantos cortes vieram do criterio (o resto veio
+                           do minimo de blocos).
+    """
+    if tamanho_minimo < 1:
+        raise ValueError("o tamanho minimo deve ser pelo menos 1")
+
+    floresta = arvore_geradora_maxima(grafo)
+    adj_peso = [dict() for _ in range(grafo.n)]
+    for (v, w, p) in floresta:
+        adj_peso[v][w] = p
+        adj_peso[w][v] = p
+
+    # o criterio olha a floresta inteira, antes de qualquer corte
+    candidatas = []
+    for (v, w, p) in floresta:
+        lado_v = _pesos_vizinhos(adj_peso, v, w, profundidade)
+        lado_w = _pesos_vizinhos(adj_peso, w, v, profundidade)
+        julgaveis = [lado for lado in (lado_v, lado_w) if lado]
+        if julgaveis and all(aresta_inconsistente(p, lado, desvios, razao) for lado in julgaveis):
+            candidatas.append((v, w, p))
+
+    adj = _adjacencia(grafo.n, floresta)
+    quantidade = sum(1 for c in _componentes(adj) if len(c) >= 2)
+    cortes = []
+
+    def tentar(v, w, p):
+        adj[v].discard(w)
+        adj[w].discard(v)
+        if len(_alcancaveis(adj, v)) >= tamanho_minimo and len(_alcancaveis(adj, w)) >= tamanho_minimo:
+            cortes.append((v, w, p))
+            return True
+        adj[v].add(w)
+        adj[w].add(v)
+        return False
+
+    for (v, w, p) in sorted(candidatas, key=lambda a: (a[2], a[0], a[1])):
+        if tentar(v, w, p):
+            quantidade += 1
+    cortes_zahn = len(cortes)
+
+    for (v, w, p) in sorted(floresta, key=lambda a: (a[2], a[0], a[1])):
+        if quantidade >= minimo_blocos:
+            break
+        if (v, w, p) not in cortes and tentar(v, w, p):
+            quantidade += 1
+
+    blocos = sorted(_componentes(adj), key=lambda b: (-len(b), b[0]))
+    return {"floresta": floresta, "cortes": cortes, "blocos": blocos,
+            "significativos": quantidade, "inconsistentes": len(candidatas),
+            "cortes_zahn": cortes_zahn}
 
 
 # AVALIACAO DOS BLOCOS

@@ -50,6 +50,12 @@ Historico de alteracoes:
     28/11/2026 - Isabela - Teste do numero de blocos escolhido pelos dados
                            (GANHO_MINIMO_BLOCOS=0.01: corta enquanto a
                            modularidade sobe mais que o ganho minimo).
+    28/11/2026 - Isabela - "Governo" passa a ser o bloco com mais deputados
+                           do partido do governo (PARTIDO_DO_GOVERNO = PT),
+                           porque com muitos blocos o maior bloco governista
+                           podia ser um grupo do centrao.
+    28/11/2026 - Isabela - Teste do criterio de Zahn (CRITERIO_BLOCOS=zahn,
+                           com MINIMO_BLOCOS opcional).
 """
 
 import collections
@@ -77,6 +83,14 @@ NUM_BLOCOS = 3
 # numero de blocos sai dos dados: corta enquanto a modularidade subir mais
 # que esse ganho (blocos.detectar_blocos_por_ganho).
 GANHO_MINIMO_BLOCOS = os.environ.get("GANHO_MINIMO_BLOCOS")
+# Partido do Presidente da Republica nos anos analisados (2023 a 2026). O
+# bloco com mais deputados dele e o "Governo". ATENCAO: em anos de outro
+# governo (de 2019 a 2022, por exemplo, o PT era oposicao) isto tem de mudar.
+PARTIDO_DO_GOVERNO = "PT"
+# CRITERIO_BLOCOS=zahn: corta as arestas inconsistentes (Zahn, 1971), com
+# parametros fixos. MINIMO_BLOCOS (padrao 1) completa ate esse numero.
+CRITERIO_BLOCOS = os.environ.get("CRITERIO_BLOCOS")
+MINIMO_BLOCOS = int(os.environ.get("MINIMO_BLOCOS", "1"))
 TAMANHO_MINIMO = 10
 URL_ORIENTACOES = ("https://dadosabertos.camara.leg.br/arquivos/votacoesOrientacoes/csv/"
                    "votacoesOrientacoes-{ano}.csv")
@@ -111,14 +125,17 @@ def grafo_do_ano(votos, deputados):
     return ids, g, fora
 
 
-def nomear_blocos(grupos, significativos, alin_gov, alin_opo):
+def nomear_blocos(grupos, significativos, alin_gov, alin_opo, partido=None):
     """
     Nome de cada grupo devolvido por blocos.detectar_blocos.
 
     grupos         lista de listas de deputado_id, do maior ao menor;
     significativos quantos grupos contam como bloco;
     alin_gov/opo   {deputado_id: % de votos iguais a orientacao}, so com
-                   quem tem alinhamento calculado.
+                   quem tem alinhamento calculado;
+    partido        {deputado_id: sigla} (opcional). Quando vem, o "Governo"
+                   e o bloco com mais deputados de PARTIDO_DO_GOVERNO, e as
+                   regras de alinhamento abaixo valem so para os demais nomes.
 
     Regra (documentada na sintese), simetrica para os dois lados: entre os
     blocos que votam mais com o Governo do que com a Oposicao, o maior e
@@ -139,7 +156,11 @@ def nomear_blocos(grupos, significativos, alin_gov, alin_opo):
         return nomes
     governistas = [b for b in blocos_reais
                    if media(grupos[b], alin_gov) > media(grupos[b], alin_opo)]
-    if governistas:
+    do_partido = {b: sum(1 for i in grupos[b] if partido and partido.get(i) == PARTIDO_DO_GOVERNO)
+                  for b in blocos_reais}
+    if partido and max(do_partido.values()) > 0:
+        gov = max(blocos_reais, key=lambda b: (do_partido[b], -b))
+    elif governistas:
         gov = max(governistas, key=lambda b: (len(grupos[b]), -b))
     else:
         gov = max(blocos_reais, key=lambda b: media(grupos[b], alin_gov))
@@ -207,7 +228,12 @@ def analisar_ano(ano):
     df_or = pd.read_csv(arq_or, sep=";", encoding="utf-8-sig")
 
     ids, g, fora = grafo_do_ano(votos, deputados)
-    if GANHO_MINIMO_BLOCOS is None:
+    if CRITERIO_BLOCOS == "zahn":
+        res = blocos.detectar_blocos_zahn(g, TAMANHO_MINIMO, minimo_blocos=MINIMO_BLOCOS)
+        tamanhos = [len(b) for b in res["blocos"][:res["significativos"]]]
+        print(f"  {res['significativos']} blocos {tamanhos} | {res['inconsistentes']} arestas "
+              f"inconsistentes, {res['cortes_zahn']} cortes de Zahn")
+    elif GANHO_MINIMO_BLOCOS is None:
         res = blocos.detectar_blocos(g, NUM_BLOCOS, TAMANHO_MINIMO)
     else:
         res = blocos.detectar_blocos_por_ganho(g, TAMANHO_MINIMO, float(GANHO_MINIMO_BLOCOS))
@@ -225,8 +251,8 @@ def analisar_ano(ano):
         alin[bancada] = {int(i): float(v) for i, v in a.items()}
         orientadas[bancada] = int(len(o))
 
-    nomes = nomear_blocos(grupos, res["significativos"], alin["Governo"], alin["Oposição"])
     partido = deputados.set_index("deputado_id")["deputado_siglaPartido"].to_dict()
+    nomes = nomear_blocos(grupos, res["significativos"], alin["Governo"], alin["Oposição"], partido)
     nome = deputados.set_index("deputado_id")["deputado_nome"].to_dict()
 
     deps = {}
