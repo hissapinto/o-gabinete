@@ -56,6 +56,9 @@ Historico de alteracoes:
                            podia ser um grupo do centrao.
     28/11/2026 - Isabela - Teste do criterio de Zahn (CRITERIO_BLOCOS=zahn,
                            com MINIMO_BLOCOS opcional).
+    28/11/2026 - Isabela - Teste de permutacao (CRITERIO_BLOCOS=permutacao):
+                           minimo de 3 blocos e cortes extras so se melhores
+                           que 95% dos cortes validos.
 """
 
 import collections
@@ -91,6 +94,7 @@ PARTIDO_DO_GOVERNO = "PT"
 # parametros fixos. MINIMO_BLOCOS (padrao 1) completa ate esse numero.
 CRITERIO_BLOCOS = os.environ.get("CRITERIO_BLOCOS")
 MINIMO_BLOCOS = int(os.environ.get("MINIMO_BLOCOS", "1"))
+# CRITERIO_BLOCOS=permutacao usa MINIMO_BLOCOS como piso (padrao 3 nesse caso).
 TAMANHO_MINIMO = 10
 URL_ORIENTACOES = ("https://dadosabertos.camara.leg.br/arquivos/votacoesOrientacoes/csv/"
                    "votacoesOrientacoes-{ano}.csv")
@@ -228,7 +232,15 @@ def analisar_ano(ano):
     df_or = pd.read_csv(arq_or, sep=";", encoding="utf-8-sig")
 
     ids, g, fora = grafo_do_ano(votos, deputados)
-    if CRITERIO_BLOCOS == "zahn":
+    if CRITERIO_BLOCOS == "permutacao":
+        piso = int(os.environ.get("MINIMO_BLOCOS", "3"))
+        res = blocos.detectar_blocos_permutacao(g, TAMANHO_MINIMO, piso)
+        tamanhos = [len(b) for b in res["blocos"][:res["significativos"]]]
+        print(f"  {res['significativos']} blocos {tamanhos}")
+        for peso, ganho, p, aceito in res["testes"]:
+            print(f"    corte {peso}%: ganho {ganho:+.3f}, p = {p:.3f} -> "
+                  f"{'aceito' if aceito else 'para'}")
+    elif CRITERIO_BLOCOS == "zahn":
         res = blocos.detectar_blocos_zahn(g, TAMANHO_MINIMO, minimo_blocos=MINIMO_BLOCOS)
         tamanhos = [len(b) for b in res["blocos"][:res["significativos"]]]
         print(f"  {res['significativos']} blocos {tamanhos} | {res['inconsistentes']} arestas "

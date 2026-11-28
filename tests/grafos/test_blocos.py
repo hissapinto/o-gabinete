@@ -19,6 +19,7 @@ Historico de alteracoes:
                           passou a contar como bloco.
     28/11/2026 - Isabela - Testes de detectar_blocos_por_ganho.
     28/11/2026 - Isabela - Testes do criterio de Zahn.
+    28/11/2026 - Isabela - Testes do teste de permutacao.
 """
 
 import pytest
@@ -317,3 +318,60 @@ def test_zahn_completa_ate_o_minimo_de_blocos():
     assert resultado["cortes_zahn"] == 0
     assert resultado["cortes"] == [(1, 2, 97)], "o corte mais fraco que deixa 2 de cada lado"
     assert resultado["significativos"] == 2
+
+
+# --- teste de permutacao -----------------------------------------------------
+
+def _tres_grupos_e_ponte_fraca():
+    """
+    Tres triangulos (0-2, 3-5, 6-8) e um quarto (9-11). Os tres primeiros
+    ligam-se por pontes de 80; o quarto, por uma ponte de 50.
+    """
+    arestas = []
+    for a in (0, 3, 6, 9):
+        arestas += [(a, a + 1, 97), (a + 1, a + 2, 96), (a, a + 2, 95)]
+    arestas += [(2, 3, 80), (5, 6, 80), (8, 9, 50)]
+    return montar(12, arestas)
+
+
+def test_permutacao_respeita_o_minimo_de_blocos(dois_grupos):
+    resultado = blocos.detectar_blocos_permutacao(dois_grupos, 2, minimo_blocos=2)
+
+    assert resultado["significativos"] >= 2
+    assert (2, 3, 60) in resultado["cortes"]
+
+
+def test_permutacao_para_no_primeiro_corte_nao_significativo(dois_grupos):
+    """Depois de separar os dois triangulos, nao ha corte valido com lados >= 2."""
+    resultado = blocos.detectar_blocos_permutacao(dois_grupos, 2, minimo_blocos=2)
+
+    assert resultado["testes"] == []
+    assert resultado["blocos"] == [[0, 1, 2], [3, 4, 5]]
+
+
+def test_permutacao_registra_p_valor_entre_0_e_1():
+    g = _tres_grupos_e_ponte_fraca()
+
+    resultado = blocos.detectar_blocos_permutacao(g, 3, minimo_blocos=1, alfa=1.0)
+
+    assert resultado["testes"], "deve testar ao menos um corte"
+    for peso, ganho, p, aceito in resultado["testes"]:
+        assert 0 < p <= 1
+    # com alfa = 1 todo corte valido e aceito, na ordem do peso
+    assert resultado["cortes"][0] == (8, 9, 50), "a ponte mais fraca e a primeira"
+    assert resultado["significativos"] == 4
+
+
+def test_permutacao_recusa_corte_que_um_qualquer_supera():
+    """
+    Com 4 grupos em fila, cortar a ponte fraca da ponta (separa 3 de 9) rende
+    menos que cortar a do meio (6 e 6). Exigindo os 5% melhores, a ponta nao
+    passa e a divisao para no minimo.
+    """
+    g = _tres_grupos_e_ponte_fraca()
+
+    resultado = blocos.detectar_blocos_permutacao(g, 3, minimo_blocos=1, alfa=0.05)
+
+    peso, ganho, p, aceito = resultado["testes"][0]
+    assert peso == 50 and not aceito and p > 0.05
+    assert resultado["cortes"] == []

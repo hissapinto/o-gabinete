@@ -367,6 +367,81 @@ def detectar_blocos_zahn(grafo, tamanho_minimo=10, profundidade=2, desvios=2.0,
             "cortes_zahn": cortes_zahn}
 
 
+def detectar_blocos_permutacao(grafo, tamanho_minimo=10, minimo_blocos=3, alfa=0.05):
+    """
+    Divide em pelo menos 'minimo_blocos' blocos, como detectar_blocos, e so
+    continua cortando enquanto o proximo corte for estatisticamente melhor
+    que um corte qualquer da floresta.
+
+    A cada passo:
+        1. o candidato e a aresta mais fraca cujo corte deixa os dois lados
+           com pelo menos 'tamanho_minimo' deputados (a ordem de sempre);
+        2. calcula-se o ganho de modularidade de TODOS os cortes validos da
+           floresta naquele momento: essa e a distribuicao nula, a de um
+           corte escolhido sem olhar o peso;
+        3. p = fracao dos cortes validos com ganho maior ou igual ao do
+           candidato. Se p <= alfa (5%), o corte e aceito; senao, para.
+    Enumerar todos os cortes validos, em vez de sortear, deixa o teste
+    exato e o resultado igual a cada execucao. Comparar a modularidade com o
+    que o acaso daria segue Guimera, Sales-Pardo e Amaral (2004).
+
+    Devolve o mesmo dicionario de detectar_blocos, mais:
+        'testes' : uma tupla (peso, ganho, p, aceito) por corte testado alem
+                   do minimo, na ordem; o ultimo e o que parou a divisao.
+    """
+    if tamanho_minimo < 1:
+        raise ValueError("o tamanho minimo deve ser pelo menos 1")
+
+    base = detectar_blocos(grafo, minimo_blocos, tamanho_minimo)
+    floresta = base["floresta"]
+    cortes = list(base["cortes"])
+    adj = _adjacencia(grafo.n, floresta)
+    for (v, w, _p) in cortes:
+        adj[v].discard(w)
+        adj[w].discard(v)
+    quantidade = base["significativos"]
+    testes = []
+
+    def ganho_do_corte(v, w, atual):
+        """Ganho de modularidade se cortar v-w, ou None se o corte e invalido."""
+        adj[v].discard(w)
+        adj[w].discard(v)
+        ganho = None
+        if len(_alcancaveis(adj, v)) >= tamanho_minimo and len(_alcancaveis(adj, w)) >= tamanho_minimo:
+            ganho = modularidade(grafo, _componentes(adj)) - atual
+        adj[v].add(w)
+        adj[w].add(v)
+        return ganho
+
+    ordem = sorted(floresta, key=lambda a: (a[2], a[0], a[1]))
+    while True:
+        atual = modularidade(grafo, _componentes(adj))
+        ganhos = {}
+        for (v, w, p) in ordem:
+            if w in adj[v]:                      # aresta ainda na floresta
+                g = ganho_do_corte(v, w, atual)
+                if g is not None:
+                    ganhos[(v, w, p)] = g
+        if not ganhos:
+            break
+        candidato = next(a for a in ordem if a in ganhos)   # o mais fraco valido
+        ganho = ganhos[candidato]
+        p_valor = sum(1 for g in ganhos.values() if g >= ganho) / len(ganhos)
+        aceito = p_valor <= alfa
+        testes.append((candidato[2], ganho, p_valor, aceito))
+        if not aceito:
+            break
+        v, w, _p = candidato
+        adj[v].discard(w)
+        adj[w].discard(v)
+        cortes.append(candidato)
+        quantidade += 1
+
+    blocos = sorted(_componentes(adj), key=lambda b: (-len(b), b[0]))
+    return {"floresta": floresta, "cortes": cortes, "blocos": blocos,
+            "significativos": quantidade, "testes": testes}
+
+
 # AVALIACAO DOS BLOCOS
 def partido_do_rotulo(rotulo):
     """Extrai o partido de um rotulo 'Nome (PARTIDO-UF)'; '?' se nao houver."""
