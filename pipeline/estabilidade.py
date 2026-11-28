@@ -20,10 +20,11 @@ Sintese:
 
     Os blocos de cada ano saem numerados por tamanho, e o numero nao
     significa nada de um ano para o outro. Para comparar anos, cada bloco
-    recebe um nome pela regra de nomear_blocos: "Governo" e o bloco que
-    mais vota com a orientacao do Governo; "Oposicao" e o maior dos blocos
-    restantes que vota mais com a Oposicao do que com o Governo; os demais
-    blocos de verdade sao "Terceiro", e os grupos avulsos, "Avulso".
+    recebe um nome pela regra de nomear_blocos: "Governo" e o maior dos
+    blocos que votam mais com o Governo do que com a Oposicao; "Oposicao"
+    e o maior dos blocos restantes que vota mais com a Oposicao do que com
+    o Governo; os demais blocos de verdade sao "Terceiro", e os grupos
+    avulsos, "Avulso".
 
     Usa o partido que o deputado tinha em cada ano (deputados-{ano}.csv),
     e nao o atual. Antes, cada ano precisa ter passado pelo processamento:
@@ -38,6 +39,14 @@ Sintese:
 
 Historico de alteracoes:
     27/11/2026 - Kaique - Criacao.
+    28/11/2026 - Isabela - Teste do minimo de votacoes em comum proporcional
+                           (MINIMO_VOTOS_PROPORCIONAL=1: 30 ou 21% das
+                           votacoes do ano, o que for maior).
+    28/11/2026 - Isabela - "Governo" passa a ser o maior bloco que vota mais
+                           com o Governo do que com a Oposicao, como ja era
+                           para a Oposicao. Em 2025 com minimo 48, um grupo
+                           de 17 deputados com 81,3% de alinhamento levava o
+                           nome no lugar do bloco de 379 com 80,8%.
 """
 
 import collections
@@ -104,10 +113,14 @@ def nomear_blocos(grupos, significativos, alin_gov, alin_opo):
     alin_gov/opo   {deputado_id: % de votos iguais a orientacao}, so com
                    quem tem alinhamento calculado.
 
-    Regra (documentada na sintese): o bloco de maior alinhamento medio com o
-    Governo e "Governo"; entre os outros blocos que votam mais com a Oposicao
-    do que com o Governo, o maior e "Oposicao"; os demais blocos sao
-    "Terceiro"; grupos alem dos significativos sao "Avulso".
+    Regra (documentada na sintese), simetrica para os dois lados: entre os
+    blocos que votam mais com o Governo do que com a Oposicao, o maior e
+    "Governo"; entre os outros blocos que votam mais com a Oposicao do que
+    com o Governo, o maior e "Oposicao"; os demais blocos sao "Terceiro";
+    grupos alem dos significativos sao "Avulso". O tamanho decide, e nao o
+    alinhamento: um grupo pequeno pode ter alinhamento medio um pouco maior
+    que o do bloco governista e nao deve tomar o nome dele. Se nenhum bloco
+    votar mais com o Governo, vale o de maior alinhamento com o Governo.
     """
     def media(grupo, alin):
         valores = [alin[i] for i in grupo if i in alin]
@@ -117,7 +130,12 @@ def nomear_blocos(grupos, significativos, alin_gov, alin_opo):
     nomes = ["Avulso"] * len(grupos)
     if not blocos_reais:
         return nomes
-    gov = max(blocos_reais, key=lambda b: media(grupos[b], alin_gov))
+    governistas = [b for b in blocos_reais
+                   if media(grupos[b], alin_gov) > media(grupos[b], alin_opo)]
+    if governistas:
+        gov = max(governistas, key=lambda b: (len(grupos[b]), -b))
+    else:
+        gov = max(blocos_reais, key=lambda b: media(grupos[b], alin_gov))
     nomes[gov] = "Governo"
     candidatos = [b for b in blocos_reais if b != gov
                   and media(grupos[b], alin_opo) > media(grupos[b], alin_gov)]
