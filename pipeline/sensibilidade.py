@@ -37,6 +37,8 @@ Historico de alteracoes:
     20/11/2026 - Kaique - Correcao da verificacao de "PSOL isolado", que
                           ignorava a maior componente e falhava em empate de
                           tamanho (achado pelo teste automatizado novo).
+    28/11/2026 - Isabela - Le os deputados do ano escolhido (deputados-{ano}.csv),
+                           para rodar com ANO_REFERENCIA diferente de 2024.
 """
 
 import os
@@ -122,7 +124,9 @@ CABECALHO = ("| Variacao | n | m | Comp. | Tamanhos | PSOL isolado | Blocos (k=3
 def main():
     pasta = RAIZ / "dados" / "processado"
     votos = pd.read_csv(pasta / f"votos-{ANO_REFERENCIA}-merito.csv")
-    deputados = pd.read_csv(pasta / "deputados.csv")
+    # deputados do proprio ano; deputados.csv sozinho e so o ano padrao (2024)
+    arq_deps = pasta / f"deputados-{ANO_REFERENCIA}.csv"
+    deputados = pd.read_csv(arq_deps if arq_deps.exists() else pasta / "deputados.csv")
     matriz = matriz_de_votos(votos)
 
     def preparar(minimo_comum):

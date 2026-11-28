@@ -16,8 +16,18 @@ Sintese:
           do Governo, com o partido do proprio ano;
         - fig_alinhamento_anos.png: alinhamento de cada deputado com a
           orientacao do Governo, por bloco e ano;
+        - fig_alinhamento_oposicao.png: o mesmo, com a orientacao da Oposicao;
         - fig_grafos_por_ano.png: o grafo de cada ano colorido pelo bloco,
-          com o layout do pipeline/layout.py.
+          com o layout do pipeline/layout.py, dois anos por linha;
+        - fig_grafos_partidos_por_ano.png: os mesmos grafos coloridos pelo
+          partido, com as cores do website (web/frontend/css/estilo.css);
+        - fig_concordancia_anos.png: distribuicao da concordancia de todos os
+          pares de deputados de cada ano (2x2), com a media e o limiar de 75%;
+        - tabelas_anos.md: Tabela I (metricas do grafo de cada ano) e
+          Tabela II (blocos de cada ano), prontas para o artigo, tambem
+          gravadas em tabela_metricas.csv e tabela_blocos.csv e desenhadas
+          em tabela_metricas.png e tabela_blocos.png (linhas alternadas
+          branca e azul-claro, cabecalho no azul dos grafos).
 
     Fica fora da carga e do CI: depende do matplotlib, que esta no
     requirements-notebook.txt e nao no requirements.txt.
@@ -28,14 +38,28 @@ Sintese:
 
 Historico de alteracoes:
     27/11/2026 - Kaique - Criacao.
+    28/11/2026 - Isabela - Grafos por ano em duas linhas (2x2) e figura do
+                 alinhamento com a orientacao da Oposicao.
+    28/11/2026 - Isabela - Tabelas I e II do artigo geradas a partir do
+                 estabilidade.json, tambem como imagens com linhas alternadas.
+    28/11/2026 - Isabela - Histograma da concordancia entre pares por ano.
+    28/11/2026 - Isabela - Fundo cinza-claro em todas as figuras e tabelas.
+    28/11/2026 - Isabela - Nos maiores nos grafos e versao colorida por partido.
 """
 
 import collections
+import csv
+import functools
 import json
+import re
+import unicodedata
 import sys
 
+import networkx as nx
 import numpy as np
+import pandas as pd
 import matplotlib
+import matplotlib.ticker
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.collections import LineCollection  # noqa: E402
@@ -45,9 +69,13 @@ from matplotlib.path import Path as MPath  # noqa: E402
 
 from utils import RAIZ  # noqa: E402
 from layout import calcular_layout  # noqa: E402
+from similaridade import matriz_de_votos, concordancia  # noqa: E402
 
 AZUL, LARANJA, VERDE, VERDE_TXT = "#2a78d6", "#eb6834", "#1baf7a", "#0f7a55"
-TXT, TXT2, GRADE, FUNDO = "#0b0b0b", "#52514e", "#e4e3df", "#ffffff"
+LIMIAR = 75  # concordancia minima para virar aresta (o mesmo do gerar_grafo.py)
+AZUL_CLARO = "#dbe8f8"  # o AZUL dos grafos misturado com branco, para o fundo das linhas da tabela
+TXT, TXT2, GRADE = "#0b0b0b", "#52514e", "#dcdbd6"
+FUNDO = "#f4f4f2"  # cinza bem claro: delimita as figuras e tabelas na pagina branca
 COR = {"Governo": AZUL, "Oposição": LARANJA, "Terceiro": VERDE}
 ORDEM = ["Governo", "Terceiro", "Oposição"]
 NOMES = {"Governo": "Bloco do Governo", "Terceiro": "3º bloco", "Oposição": "Bloco da Oposição"}
@@ -190,12 +218,13 @@ def fig_partidos(r, pasta):
     salvar(fig, pasta, "fig_partidos_no_governo.png")
 
 
-def fig_alinhamento(r, pasta):
+def fig_alinhamento(r, pasta, campo="gov"):
+    """Alinhamento de cada deputado com a orientacao do Governo (campo="gov") ou da Oposicao (campo="opo")."""
     fig, ax = plt.subplots(figsize=(6.3, 3.0))
     rng = np.random.default_rng(7)
     for k, ano in enumerate(r["anos"]):
         for j, bloco in enumerate(["Governo", "Terceiro", "Oposição"]):
-            v = np.array(no_bloco(ano, bloco, "gov"))
+            v = np.array(no_bloco(ano, bloco, campo))
             if not len(v):
                 continue
             xc = k + (j - 1) * 0.26
@@ -204,32 +233,231 @@ def fig_alinhamento(r, pasta):
     ax.set_xticks(range(len(r["anos"])), [str(a["ano"]) for a in r["anos"]])
     ax.set_ylim(0, 102)
     ax.tick_params(axis="x", length=0)
-    ax.set_ylabel("% dos votos iguais à\norientação do Governo")
+    quem = "do Governo" if campo == "gov" else "da Oposição"
+    ax.set_ylabel(f"% dos votos iguais à\norientação {quem}")
     ax.grid(axis="x", visible=False)
+    # Na figura da Oposicao o bloco do Governo fica embaixo: a legenda vai para cima do grafico
+    posicao = dict(loc="lower left") if campo == "gov" else dict(loc="lower center", bbox_to_anchor=(0.5, 1.0))
     ax.legend([Line2D([], [], marker="o", ls="", color=COR[b], ms=5) for b in ["Governo", "Terceiro", "Oposição"]],
-              [NOMES[b] for b in ["Governo", "Terceiro", "Oposição"]], loc="lower left", fontsize=7.5,
-              frameon=False, ncol=3)
-    salvar(fig, pasta, "fig_alinhamento_anos.png")
+              [NOMES[b] for b in ["Governo", "Terceiro", "Oposição"]], fontsize=7.5,
+              frameon=False, ncol=3, **posicao)
+    salvar(fig, pasta, "fig_alinhamento_anos.png" if campo == "gov" else "fig_alinhamento_oposicao.png")
 
 
-def fig_grafos(r, pasta):
-    fig, eixos = plt.subplots(1, len(r["anos"]), figsize=(1.8 * len(r["anos"]), 2.2))
-    for ax, ano in zip(np.atleast_1d(eixos), r["anos"]):
+def cores_dos_partidos():
+    """
+    Cor de cada partido lida do CSS do website (--partido-pl: #2b85f8; ...),
+    para a figura usar as mesmas cores da interface. A chave e o nome da
+    variavel sem acento e em minusculas (UNIÃO -> uniao, PCdoB -> pcdob).
+    """
+    css = (RAIZ / "web" / "frontend" / "css" / "estilo.css").read_text(encoding="utf-8")
+    return dict(re.findall(r"--partido-([a-z]+):\s*(#[0-9a-fA-F]{6})", css))
+
+
+def cor_do_partido(sigla, cores):
+    chave = unicodedata.normalize("NFD", sigla).encode("ascii", "ignore").decode().lower()
+    return cores.get(chave, cores.get("outro", "#9a9a94"))
+
+
+@functools.lru_cache(maxsize=None)
+def layout_do_ano(caminho, indice):
+    """Layout do grafo de um ano, calculado uma vez e reaproveitado pelas duas figuras de grafos."""
+    with open(caminho, encoding="utf-8") as f:
+        ano = json.load(f)["anos"][indice]
+    ids = [int(i) for i in ano["deputados"]]
+    partidos = {int(i): d["partido"] for i, d in ano["deputados"].items()}
+    arestas = {(a, b): p for a, b, p in ano["lista_arestas"]}
+    return calcular_layout(ids, partidos, arestas)
+
+
+def fig_grafos(r, pasta, por="bloco"):
+    """Grafo de cada ano em 2x2, colorido pelo bloco (por="bloco") ou pelo partido (por="partido")."""
+    cores_partido = cores_dos_partidos()
+    total = collections.Counter()
+    for ano in r["anos"]:
+        total.update(d["partido"] for d in ano["deputados"].values())
+    colunas = 2
+    linhas = -(-len(r["anos"]) // colunas)  # divisao arredondada para cima
+    fig, eixos = plt.subplots(linhas, colunas, figsize=(3.6 * colunas, 2.6 * linhas))
+    eixos = np.atleast_1d(eixos).ravel()
+    for ax in eixos[len(r["anos"]):]:
+        ax.axis("off")  # sobra quando o numero de anos e impar
+    for k, (ax, ano) in enumerate(zip(eixos, r["anos"])):
         ids = [int(i) for i in ano["deputados"]]
-        partidos = {int(i): d["partido"] for i, d in ano["deputados"].items()}
-        arestas = {(a, b): p for a, b, p in ano["lista_arestas"]}
-        xy = calcular_layout(ids, partidos, arestas)
-        segs = [((xy[a][0], -xy[a][1]), (xy[b][0], -xy[b][1])) for a, b in arestas]
-        ax.add_collection(LineCollection(segs, colors="#dcdbd7", linewidths=0.2, zorder=1))
-        cores = [COR.get(ano["deputados"][str(i)]["bloco"], "#b9b8b3") for i in ids]
-        ax.scatter([xy[i][0] for i in ids], [-xy[i][1] for i in ids], s=2.2, c=cores, lw=0, zorder=2)
+        xy = layout_do_ano(str(RAIZ / "dados" / "processado" / "estabilidade.json"), k)
+        segs = [((xy[a][0], -xy[a][1]), (xy[b][0], -xy[b][1])) for a, b, _ in ano["lista_arestas"]]
+        ax.add_collection(LineCollection(segs, colors="#cfcec9", linewidths=0.25, zorder=1))
+        if por == "bloco":
+            cores = [COR.get(ano["deputados"][str(i)]["bloco"], "#b9b8b3") for i in ids]
+        else:
+            cores = [cor_do_partido(ano["deputados"][str(i)]["partido"], cores_partido) for i in ids]
+        ax.scatter([xy[i][0] for i in ids], [-xy[i][1] for i in ids], s=7, c=cores,
+                   edgecolors=FUNDO, linewidths=0.2, zorder=2)
         ax.set_title(str(ano["ano"]), fontsize=9, color=TXT)
         ax.axis("off")
         ax.set_aspect("equal")
         ax.autoscale()
-    fig.legend([Line2D([], [], marker="o", ls="", color=COR[b], ms=5) for b in ORDEM], [NOMES[b] for b in ORDEM],
-               loc="lower center", ncol=3, frameon=False, fontsize=7.5, bbox_to_anchor=(0.5, -0.04))
-    salvar(fig, pasta, "fig_grafos_por_ano.png")
+    if por == "bloco":
+        fig.legend([Line2D([], [], marker="o", ls="", color=COR[b], ms=5) for b in ORDEM],
+                   [NOMES[b] for b in ORDEM], loc="lower center", ncol=3, frameon=False, fontsize=7.5,
+                   bbox_to_anchor=(0.5, -0.02))
+        salvar(fig, pasta, "fig_grafos_por_ano.png")
+    else:
+        # partidos do maior para o menor (somando os quatro anos); NOME_PARTIDO deixa os nomes legiveis
+        # partidos sem cor no website (cinza) viram um item so, "Outros", no fim da legenda
+        cinza = cor_do_partido("outro", cores_partido)
+        siglas = [p for p, _ in total.most_common() if cor_do_partido(p, cores_partido) != cinza]
+        nomes = [NOME_PARTIDO.get(p, p) for p in siglas]
+        cores_leg = [cor_do_partido(p, cores_partido) for p in siglas]
+        if len(siglas) < len(total):
+            nomes.append("Outros")
+            cores_leg.append(cinza)
+        fig.legend([Line2D([], [], marker="o", ls="", color=c, ms=5) for c in cores_leg],
+                   nomes, loc="upper center", ncol=7, frameon=False,
+                   fontsize=7, bbox_to_anchor=(0.5, 0.0), columnspacing=1.0, handletextpad=0.2)
+        salvar(fig, pasta, "fig_grafos_partidos_por_ano.png")
+
+
+def concordancias_do_ano(ano):
+    """
+    Concordancia (%) de todos os pares de deputados do ano com pelo menos 30
+    votacoes em comum, cada par uma vez. Usa as mesmas funcoes do grafo
+    (similaridade.py), entao nao depende do estabilidade.json.
+    """
+    votos = pd.read_csv(RAIZ / "dados" / "processado" / f"votos-{ano}-merito.csv")
+    C = concordancia(matriz_de_votos(votos)).to_numpy(dtype=float)
+    acima = C[np.triu_indices_from(C, k=1)]  # triangulo de cima: cada par uma vez, sem a diagonal
+    return acima[~np.isnan(acima)]
+
+
+def fig_concordancia(r, pasta):
+    anos = [a["ano"] for a in r["anos"]]
+    colunas = 2
+    linhas = -(-len(anos) // colunas)
+    fig, eixos = plt.subplots(linhas, colunas, figsize=(3.6 * colunas, 2.3 * linhas), sharex=True, sharey=True)
+    eixos = np.atleast_1d(eixos).ravel()
+    for ax in eixos[len(anos):]:
+        ax.axis("off")
+    for ax, ano in zip(eixos, anos):
+        valores = concordancias_do_ano(ano)
+        media_ano = valores.mean()
+        ax.hist(valores, bins=np.arange(0, 102, 2), color=AZUL, edgecolor=FUNDO, linewidth=0.5)
+        ax.axvline(media_ano, color=TXT, ls="--", lw=1)
+        ax.axvline(LIMIAR, color=TXT2, ls=":", lw=1)
+        topo = ax.get_ylim()[1]
+        ax.text(media_ano - 1.5, topo * 0.97, f"média {br(media_ano, 1, '%')}", ha="right", va="top",
+                fontsize=7, color=TXT)
+        ax.text(LIMIAR + 1.5, topo * 0.97, f"limiar {LIMIAR}%", ha="left", va="top", fontsize=7, color=TXT2)
+        ax.set_title(f"{ano}  ({br(len(valores), 0)} pares)", fontsize=9, color=TXT)
+        ax.grid(axis="x", visible=False)
+        ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: br(v, 0)))
+    for ax in eixos[-colunas:]:
+        ax.set_xlabel("Concordância entre o par de deputados (%)")
+    for ax in eixos[::colunas]:
+        ax.set_ylabel("Pares de deputados")
+    ax.set_xlim(10, 102)
+    salvar(fig, pasta, "fig_concordancia_anos.png")
+
+
+def br(valor, casas=1, sufixo=""):
+    """Numero no formato do artigo: virgula decimal e ponto nos milhares (2.293; 1,58%)."""
+    texto = f"{valor:,.{casas}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return texto + sufixo
+
+
+def media(valores):
+    valores = [v for v in valores if v is not None]
+    return sum(valores) / len(valores) if valores else float("nan")
+
+
+def tabela_metricas(r):
+    """Tabela I: uma linha por metrica, uma coluna por ano."""
+    colunas = {}
+    for ano in r["anos"]:
+        g = nx.Graph()
+        g.add_nodes_from(int(i) for i in ano["deputados"])
+        g.add_weighted_edges_from(ano["lista_arestas"])
+        partido = {int(i): d["partido"] for i, d in ano["deputados"].items()}
+        n, m = g.number_of_nodes(), g.number_of_edges()
+        graus = [grau for _, grau in g.degree()]
+        mesmo = sum(partido[a] == partido[b] for a, b in g.edges())
+        colunas[ano["ano"]] = [
+            str(ano["votacoes_merito"]),
+            f"{n} ({ano['fora_do_grafo']})",
+            br(m, 0),
+            br(100 * 2 * m / (n * (n - 1)), 2, "%"),
+            f"{br(sum(graus) / n, 2)} / {max(graus)}",
+            br(100 * mesmo / m, 1, "%"),
+            str(nx.number_connected_components(g)),
+        ]
+    nomes = ["Votações de mérito", "Vértices (fora do grafo)", "Arestas", "Densidade",
+             "Grau médio / máximo", "Arestas entre deputados do mesmo partido (%)",
+             "Componentes conexas"]
+    return "Métrica", nomes, colunas
+
+
+def tabela_blocos(r):
+    """Tabela II: tamanhos, modularidades, alinhamentos e permanencia, por ano."""
+    permanencia = {p["para"]: br(100 * p["mesmo_bloco"] / p["em_comum"], 1, "%") for p in r["passagens"]}
+    colunas = {}
+    for ano in r["anos"]:
+        tam = collections.Counter()
+        for b in ano["blocos"]:
+            tam[b["nome"]] += b["tamanho"]
+        colunas[ano["ano"]] = [
+            f"{tam['Governo']} / {tam['Oposição']} / {tam['Terceiro']}",
+            br(ano["modularidade_blocos"], 3),
+            br(ano["modularidade_partidos"], 3),
+            br(media(no_bloco(ano, "Governo", "gov")), 1, "%"),
+            br(media(no_bloco(ano, "Oposição", "opo")), 1, "%"),
+            permanencia.get(ano["ano"], "—"),
+        ]
+    nomes = ["Blocos (gov. / opos. / 3º)", "Modularidade dos blocos", "Modularidade dos partidos",
+             "Bloco gov. com o Governo", "Bloco opos. com a Oposição", "Permanência no mesmo bloco"]
+    return "Blocos de votação", nomes, colunas
+
+
+def desenhar_tabela(canto, nomes, colunas, pasta, arquivo):
+    """Desenha a tabela como imagem: cabecalho azul e linhas alternando branco e azul-claro."""
+    anos = list(colunas)
+    corpo = [[nome] + [colunas[a][k] for a in anos] for k, nome in enumerate(nomes)]
+    fig, ax = plt.subplots(figsize=(7.4, 0.3 * (len(nomes) + 1)))
+    ax.axis("off")
+    tab = ax.table(cellText=corpo, colLabels=[canto] + [str(a) for a in anos], cellLoc="center",
+                   colWidths=[0.40] + [0.15] * len(anos), loc="center")
+    tab.auto_set_font_size(False)
+    tab.set_fontsize(8)
+    tab.scale(1, 1.45)
+    for (linha, coluna), celula in tab.get_celld().items():
+        celula.set_edgecolor("white")
+        if linha == 0:
+            celula.set_facecolor(AZUL)
+            celula.set_text_props(color="white", fontweight="bold")
+        else:
+            celula.set_facecolor(AZUL_CLARO if linha % 2 == 0 else FUNDO)
+            celula.set_text_props(color=TXT)
+        if coluna == 0:
+            celula.set_text_props(ha="left")
+            celula.PAD = 0.03
+    salvar(fig, pasta, arquivo)
+
+
+def gravar_tabelas(r, pasta):
+    """Grava as duas tabelas em markdown (tabelas_anos.md) e em CSV, e imprime o markdown."""
+    tabelas = [("Tabela I. Métricas dos grafos por ano", tabela_metricas(r), "tabela_metricas.csv"),
+               ("Tabela II. Blocos de votação por ano", tabela_blocos(r), "tabela_blocos.csv")]
+    texto = []
+    for titulo, (canto, nomes, colunas), arquivo in tabelas:
+        anos = list(colunas)
+        texto += [f"**{titulo}**", "", "| " + " | ".join([canto] + [str(a) for a in anos]) + " |",
+                  "|" + "---|" * (len(anos) + 1)]
+        linhas = [[nome] + [colunas[a][k] for a in anos] for k, nome in enumerate(nomes)]
+        texto += ["| " + " | ".join(linha) + " |" for linha in linhas] + [""]
+        with open(pasta / arquivo, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerows([[canto] + anos] + linhas)
+        desenhar_tabela(canto, nomes, colunas, pasta, arquivo.replace(".csv", ".png"))
+    (pasta / "tabelas_anos.md").write_text("\n".join(texto), encoding="utf-8")
+    print("\n".join(texto))
 
 
 def main():
@@ -240,7 +468,11 @@ def main():
     fig_fluxo(r, pasta)
     fig_partidos(r, pasta)
     fig_alinhamento(r, pasta)
+    fig_alinhamento(r, pasta, campo="opo")
     fig_grafos(r, pasta)
+    fig_grafos(r, pasta, por="partido")
+    fig_concordancia(r, pasta)
+    gravar_tabelas(r, pasta)
     print(f"Figuras gravadas em {pasta}")
 
 
