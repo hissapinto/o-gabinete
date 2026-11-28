@@ -17,6 +17,7 @@ Historico de alteracoes:
     19/11/2026 - Kaique - Criacao.
     20/11/2026 - Kaique - Teste da componente menor que o tamanho minimo, que
                           passou a contar como bloco.
+    28/11/2026 - Isabela - Testes de detectar_blocos_por_ganho.
 """
 
 import pytest
@@ -233,3 +234,38 @@ def test_componente_menor_que_o_minimo_conta_como_bloco():
     assert resultado["cortes"] == []
     assert resultado["significativos"] == 2
     assert resultado["blocos"] == [[0, 1, 2, 3], [4, 5, 6]]
+
+
+# --- blocos escolhidos pela modularidade ------------------------------------
+
+def test_por_ganho_corta_a_ponte_entre_dois_grupos(dois_grupos):
+    """Cortar a ponte 2-3 sobe a modularidade; cortar dentro de um triangulo, nao."""
+    resultado = blocos.detectar_blocos_por_ganho(dois_grupos, 2)
+
+    assert resultado["cortes"] == [(2, 3, 60)]
+    assert resultado["blocos"] == [[0, 1, 2], [3, 4, 5]]
+    assert resultado["significativos"] == 2
+    q0, q1 = resultado["modularidades"]
+    assert q1 > q0
+
+
+def test_por_ganho_nao_corta_quando_nao_melhora():
+    """Num triangulo so, qualquer corte piora a modularidade (Q = 0 inteiro)."""
+    g = montar(3, [(0, 1, 90), (1, 2, 80), (0, 2, 70)])
+
+    resultado = blocos.detectar_blocos_por_ganho(g, 1)
+
+    assert resultado["cortes"] == []
+    assert resultado["significativos"] == 1
+
+
+def test_por_ganho_minimo_alto_recusa_corte(dois_grupos):
+    resultado = blocos.detectar_blocos_por_ganho(dois_grupos, 2, ganho_minimo=1.0)
+
+    assert resultado["cortes"] == []
+
+
+def test_por_ganho_respeita_tamanho_minimo(dois_grupos):
+    resultado = blocos.detectar_blocos_por_ganho(dois_grupos, 4)
+
+    assert resultado["cortes"] == [], "cortar a ponte deixaria lados de 3"

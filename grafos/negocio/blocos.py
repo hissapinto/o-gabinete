@@ -35,6 +35,9 @@ Historico de alteracoes:
     20/11/2026 - Kaique - Componente ja separada pelos votos conta como bloco
                           mesmo menor que o tamanho minimo, que passa a valer
                           so para os cortes (o PSOL nao vira mais "avulso").
+    28/11/2026 - Isabela - detectar_blocos_por_ganho: o numero de blocos sai
+                           dos dados, cortando enquanto a modularidade sobe,
+                           em vez de ser escolhido por quem chama.
 """
 
 import re
@@ -202,6 +205,57 @@ def detectar_blocos(grafo, num_blocos=4, tamanho_minimo=10):
     blocos = sorted(_componentes(adj), key=lambda b: (-len(b), b[0]))
     return {"floresta": floresta, "cortes": cortes, "blocos": blocos,
             "significativos": quantidade}
+
+
+def detectar_blocos_por_ganho(grafo, tamanho_minimo=10, ganho_minimo=0.0):
+    """
+    Variante de detectar_blocos em que o numero de blocos nao e escolhido:
+    o corte da floresta continua enquanto melhorar a modularidade.
+
+    Percorre as arestas da floresta geradora maxima da mais fraca para a mais
+    forte, como detectar_blocos. Cada corte e testado e so fica se:
+        - os dois lados tiverem pelo menos 'tamanho_minimo' deputados; e
+        - a modularidade da nova divisao superar a atual em mais que
+          'ganho_minimo' (0.0 = qualquer ganho; 0.01 = pelo menos 0,01).
+    Um corte que nao melhora e desfeito, e a busca segue para a proxima
+    aresta. E um criterio guloso: decide corte a corte, na ordem do peso.
+
+    Devolve o mesmo dicionario de detectar_blocos, mais:
+        'modularidades' : a modularidade antes de qualquer corte e depois de
+                          cada corte aceito, na ordem.
+    """
+    if tamanho_minimo < 1:
+        raise ValueError("o tamanho minimo deve ser pelo menos 1")
+
+    floresta = arvore_geradora_maxima(grafo)
+    adj = _adjacencia(grafo.n, floresta)
+    atual = modularidade(grafo, _componentes(adj))
+    historico = [atual]
+
+    cortes = []
+    for (v, w, peso) in sorted(floresta, key=lambda a: (a[2], a[0], a[1])):
+        adj[v].discard(w)
+        adj[w].discard(v)
+        lado_v = len(_alcancaveis(adj, v))
+        lado_w = len(_alcancaveis(adj, w))
+
+        aceito = False
+        if lado_v >= tamanho_minimo and lado_w >= tamanho_minimo:
+            nova = modularidade(grafo, _componentes(adj))
+            if nova - atual > ganho_minimo:
+                cortes.append((v, w, peso))
+                atual = nova
+                historico.append(nova)
+                aceito = True
+
+        if not aceito:
+            adj[v].add(w)   # corte recusado: devolve a aresta
+            adj[w].add(v)
+
+    blocos = sorted(_componentes(adj), key=lambda b: (-len(b), b[0]))
+    significativos = sum(1 for b in blocos if len(b) >= 2)
+    return {"floresta": floresta, "cortes": cortes, "blocos": blocos,
+            "significativos": significativos, "modularidades": historico}
 
 
 # AVALIACAO DOS BLOCOS

@@ -47,6 +47,9 @@ Historico de alteracoes:
                            para a Oposicao. Em 2025 com minimo 48, um grupo
                            de 17 deputados com 81,3% de alinhamento levava o
                            nome no lugar do bloco de 379 com 80,8%.
+    28/11/2026 - Isabela - Teste do numero de blocos escolhido pelos dados
+                           (GANHO_MINIMO_BLOCOS=0.01: corta enquanto a
+                           modularidade sobe mais que o ganho minimo).
 """
 
 import collections
@@ -70,6 +73,10 @@ import blocos  # noqa: E402
 
 ANOS = [int(a) for a in os.environ.get("ANOS_ESTABILIDADE", "2023,2024,2025,2026").split(",")]
 NUM_BLOCOS = 3
+# Sem a variavel, 3 blocos fixos, como na entrega. Com ela (ex.: 0.01), o
+# numero de blocos sai dos dados: corta enquanto a modularidade subir mais
+# que esse ganho (blocos.detectar_blocos_por_ganho).
+GANHO_MINIMO_BLOCOS = os.environ.get("GANHO_MINIMO_BLOCOS")
 TAMANHO_MINIMO = 10
 URL_ORIENTACOES = ("https://dadosabertos.camara.leg.br/arquivos/votacoesOrientacoes/csv/"
                    "votacoesOrientacoes-{ano}.csv")
@@ -200,7 +207,13 @@ def analisar_ano(ano):
     df_or = pd.read_csv(arq_or, sep=";", encoding="utf-8-sig")
 
     ids, g, fora = grafo_do_ano(votos, deputados)
-    res = blocos.detectar_blocos(g, NUM_BLOCOS, TAMANHO_MINIMO)
+    if GANHO_MINIMO_BLOCOS is None:
+        res = blocos.detectar_blocos(g, NUM_BLOCOS, TAMANHO_MINIMO)
+    else:
+        res = blocos.detectar_blocos_por_ganho(g, TAMANHO_MINIMO, float(GANHO_MINIMO_BLOCOS))
+        tamanhos = [len(b) for b in res["blocos"][:res["significativos"]]]
+        print(f"  {res['significativos']} blocos {tamanhos} | Q: "
+              + " -> ".join(f"{q:.3f}" for q in res["modularidades"]))
     grupos = [[int(ids[v]) for v in grupo] for grupo in res["blocos"]]
 
     merito = set(votos["idVotacao"])
